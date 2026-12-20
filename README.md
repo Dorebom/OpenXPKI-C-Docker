@@ -1,0 +1,2 @@
+# OpenXPKI-C-Docker
+OpenXPKI CommunityをDocker Composeで起動し、WebUIから証明書の申請・承認・発行を試せる開発用キットです。OpenXPKIのバックエンド、WebUI、MariaDBをコンテナで実行し、専用の開発ルートCAと発行用中間CAでPKIを構成します。
