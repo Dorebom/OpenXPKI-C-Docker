@@ -1,0 +1,156 @@
+name: spk-gw-sec-pki-kit
+
+x-openxpki: &openxpki
+  image: ${OPENXPKI_IMAGE:?set OPENXPKI_IMAGE in .env}
+  platform: linux/amd64
+  pull_policy: never
+
+services:
+  db:
+    image: ${MARIADB_IMAGE:?set MARIADB_IMAGE in .env}
+    platform: linux/amd64
+    pull_policy: never
+    environment:
+      MARIADB_DATABASE: openxpki
+      MARIADB_USER: openxpki
+      MARIADB_PASSWORD_FILE: /run/secrets/db_backend
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root
+      MARIADB_ROOT_HOST: localhost
+    secrets:
+      - db_backend
+      - db_root
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./runtime/initdb:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  server:
+    <<: *openxpki
+    user: openxpki:openxpki
+    group_add: [openxpkiclient]
+    command: ["/usr/bin/openxpkictl", "start", "server", "--nd"]
+    networks: [backend]
+    volumes:
+      - backend_config:/etc/openxpki:ro
+      - cli_key:/home/pkiadm/.oxi:ro
+      - server_socket:/run/openxpkid
+      - server_log:/var/log/openxpki-server
+      - downloads:/var/www/download
+    tmpfs:
+      - /tmp
+      - /run/openxpki-clientd
+      - /var/log/openxpki-client
+    healthcheck:
+      test: ["CMD", "/usr/bin/openxpkictl", "status", "server"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      db:
+        condition: service_healthy
+
+  client:
+    <<: *openxpki
+    user: openxpkiclient:openxpkiclient
+    group_add: [www-data]
+    command: ["/usr/bin/openxpkictl", "start", "client", "--nd"]
+    networks: [backend]
+    volumes:
+      - frontend_config:/etc/openxpki:ro
+      - server_socket:/run/openxpkid
+      - client_socket:/run/openxpki-clientd
+      - client_log:/var/log/openxpki-client
+    tmpfs:
+      - /tmp
+      - /var/log/openxpki-server
+      - /var/www/download
+    healthcheck:
+      test: ["CMD", "/usr/bin/openxpkictl", "status", "client"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      server:
+        condition: service_healthy
+
+  web:
+    <<: *openxpki
+    command: ["/usr/bin/start-webserver", "apache"]
+    networks: [edge]
+    ports:
+      - "127.0.0.1:${PKI_WEB_PORT:-9443}:443"
+    volumes:
+      - ./runtime/web:/etc/openxpki:ro
+      - ./runtime/web/apache.conf:/etc/apache2/sites-enabled/openxpki.conf:ro
+      - client_socket:/run/openxpki-clientd
+      - downloads:/var/www/download:ro
+    tmpfs:
+      - /tmp
+      - /run/openxpkid
+      - /var/log/openxpki-server
+      - /var/log/openxpki-client
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthcheck/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      client:
+        condition: service_healthy
+
+  seed:
+    <<: *openxpki
+    profiles: [setup]
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/bash", "/kit/seed-config.sh"]
+    command: []
+    environment:
+      PKI_WEB_PORT: ${PKI_WEB_PORT:-9443}
+    secrets:
+      - db_backend
+      - db_session
+    volumes:
+      - ./runtime/input:/input:ro
+      - ./scripts/seed-config.sh:/kit/seed-config.sh:ro
+      - ./scripts/configure-audit-layout.sh:/kit/configure-audit-layout.sh:ro
+      - ./scripts/configure-ecdsa-profiles.sh:/kit/configure-ecdsa-profiles.sh:ro
+      - type: bind
+        source: ./profiles/da_device.yaml
+        target: /kit/da_device.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./runtime/upstream-config:/source:ro
+      - backend_config:/target/backend
+      - frontend_config:/target/frontend
+      - cli_key:/target/cli
+
+networks:
+  backend:
+    internal: true
+  edge: {}
+
+volumes:
+  db_data: {}
+  backend_config: {}
+  frontend_config: {}
+  cli_key: {}
+  server_socket: {}
+  client_socket: {}
+  server_log: {}
+  client_log: {}
+  downloads: {}
+
+secrets:
+  db_root:
+    file: ./runtime/secrets/db-root.pass
+  db_backend:
+    file: ./runtime/secrets/db-backend.pass
+  db_session:
+    file: ./runtime/secrets/db-session.pass

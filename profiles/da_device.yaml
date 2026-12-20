@@ -1,0 +1,48 @@
+label: ECHONET Lite DA Device
+
+style:
+    00_device:
+        label: Device Serial Number
+        ui:
+            subject:
+                - serialNumber
+            info:
+                - requestor_realname
+                - requestor_email
+                - system_environment
+                - owner_contact
+                - comment
+        subject:
+            dn: serialNumber=[% serialNumber %],DC=Test Deployment,DC=OpenXPKI,DC=org
+        metadata:
+            requestor_name: "[% requestor_realname %]"
+            requestor_email: "[% requestor_email %]"
+            owner_contact: "[% owner_contact || requestor_email %]"
+            system_environment: $system_environment
+            entity: "[% serialNumber FILTER lower %]"
+
+template:
+    serialNumber:
+        id: serialNumber
+        label: I18N_OPENXPKI_UI_PROFILE_SERIALNUMBER
+        type: text
+        required: 1
+        preset: "[% serialNumber.0 || SERIALNUMBER.0 %]"
+        match: \A[A-Za-z0-9][A-Za-z0-9._-]{0,62}\z
+
+key:
+    generate: client
+    alg: [ec]
+    ec:
+        curve_name: [prime256v1]
+digest: sha256
+
+extensions:
+    copy: none
+    key_usage:
+        critical: 1
+        digital_signature: 1
+    # An empty usage map emits no extension and overrides any inherited EKU.
+    extended_key_usage: {}
+    # Suppress the example policy and CPS URL from the upstream template.
+    policy_identifier: {}
